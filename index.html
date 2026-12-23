@@ -5,7 +5,6 @@
 <meta name="robots" content="noindex, nofollow">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Crypto P/L Tracker</title>
-<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A//www.w3.org/2000/svg%22%20viewBox%3D%220%200%20100%20100%22%3E%3Crect%20width%3D%22100%22%20height%3D%22100%22%20rx%3D%2224%22%20fill%3D%22%23111a2e%22/%3E%3Cpolyline%20points%3D%2218%2C62%2036%2C48%2050%2C66%2080%2C32%22%20fill%3D%22none%22%20stroke%3D%22%233ee6a8%22%20stroke-width%3D%229%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22/%3E%3Ccircle%20cx%3D%2280%22%20cy%3D%2232%22%20r%3D%228%22%20fill%3D%22%23ffffff%22/%3E%3C/svg%3E">
 <style>
 :root{--bg:#f6f7f9;--card:#fff;--fg:#14171c;--mut:#646b76;--line:#e3e6ea;--up:#0a7d45;--down:#c22f2f;--acc:#1f5fd0}
 @media (prefers-color-scheme:dark){:root{--bg:#101215;--card:#181b20;--fg:#e9ebee;--mut:#98a0ab;--line:#2a2f37;--up:#3ecf85;--down:#ff6b6b;--acc:#6ea0ff}}
@@ -44,13 +43,16 @@ th::after{content:' ↕';opacity:.45}th[aria-sort=ascending]::after{content:' �
 button:disabled,.btn.off,input:disabled{opacity:.4;cursor:default}
 #tx th,#tx td{padding:8px 5px}th::after{font-size:10px}#tx td:first-child .mut{white-space:normal;max-width:130px}
 main{max-width:1280px}
-.brand{display:flex;align-items:center;gap:12px}.mark{width:44px;height:44px;flex:none;border-radius:11px;box-shadow:0 0 0 1px var(--line)}
+.grp .child{display:none}.grp.open .child{display:table-row}
+.grp.main td,tr.main td{font-weight:600}.grp.open>tr.main td{background:rgba(127,127,127,.08)}
+tr.child td{font-size:12px;color:var(--mut);background:rgba(127,127,127,.05)}tr.child td:first-child{padding-left:26px}
+.tg{border:0;background:none;color:var(--acc);cursor:pointer;font-size:13px;padding:0 6px 0 0;width:22px}
 </style>
 </head>
 <body>
 <main>
 <div class="top">
-  <div class="brand"><svg class="mark" viewBox="0 0 100 100" aria-hidden="true"><rect width="100" height="100" rx="24" fill="#111a2e"/><polyline points="18,62 36,48 50,66 80,32" fill="none" stroke="#3ee6a8" stroke-width="9" stroke-linecap="round" stroke-linejoin="round"/><circle cx="80" cy="32" r="8" fill="#ffffff"/></svg><div><h1>Crypto <span class="up">P/L</span> Tracker</h1><div class="mut" id="status">Connecting to live prices…</div></div></div>
+  <div><h1>Crypto P/L Tracker</h1><div class="mut" id="status">Connecting to live prices…</div></div>
   <div><label class="btn pri">Import CSV / Excel<input type="file" id="file" accept=".csv,.xlsx,.xls" multiple hidden></label>
   <button id="export">Export results</button> <button id="clear">Clear all</button></div>
 </div>
@@ -354,7 +356,7 @@ function logo(a){
   const u=logoUrls(a).find(u=>!noLogo.has(u));
   return `<span class="logo">${esc(a[0])}${u?`<img src="${u}" data-a="${esc(a)}" alt="" onerror="logoFail(this)">`:''}</span>`;
 }
-const dismissed=new Set();let lastWarn=[];
+const openGroups=new Set(),dismissed=new Set();let lastWarn=[];
 function render(){
   const {rows,problems}=computed;
   const coins={};let cost=0,value=0,real=0,missing=new Set(),incomplete=false;
@@ -392,17 +394,43 @@ function render(){
   };
   const hideOn=state.hideSmall!==false;
   const all=[...rows].reverse(),shownRows=hideOn?all.filter(r=>!small(r)):all,nHidden=all.length-shownRows.length;
-  document.getElementById('hiddenNote').textContent=hideOn&&nHidden?`${nHidden} reward or tiny transaction${nHidden>1?'s':''} hidden from this list. They are still counted in "By coin".`:'';
-  document.getElementById('tx').innerHTML='<tr><th>Date</th><th>Coin</th><th>Side</th><th>Quantity</th><th>Price paid / sold</th><th>Total</th><th>Still held</th><th>Live price</th><th>Value now</th><th>Unrealised P/L</th><th>%</th><th>Realised P/L</th></tr>'+
-    shownRows.map(r=>{
-      const open=r.side==='BUY'&&r.left>0,p=live(r.asset,r.ccy),v=open&&p!=null?r.left*p:null,d=v==null?null:v-r.costLeft;
-      return `<tr><td>${esc(r.date)}<div class="mut">${esc(r.src)}</div></td><td>${logo(r.asset)}<b>${esc(r.asset)}</b></td><td>${r.side}</td><td>${fq(r.qty)}</td><td>${fp(r.price)}</td><td>${money(r.total,r.ccy)}</td><td>${r.side==='BUY'?fq(r.left):''}</td><td>${fp(p)}</td><td>${open?money(v,r.ccy):''}</td><td>${open?pl(d,r.ccy):''}</td><td>${open?pct(d,r.costLeft):''}</td><td>${r.realised==null?'':pl(r.realised,r.ccy)}</td></tr>`}).join('');
+  /* group fills of the same coin, side and minute into one main line; the fills sit under it */
+  const gmap={},groups=[];
+  for(const r of shownRows){
+    const k=[r.pf||'',r.asset,r.side,r.ccy,r.date.slice(0,16)].join('|');
+    if(!gmap[k]){gmap[k]={k,rows:[]};groups.push(gmap[k])}
+    gmap[k].rows.push(r);
+  }
+  const sum=(rs,f)=>rs.reduce((s,x)=>s+(f(x)||0),0);
+  const rowHtml=(r,dateHtml,sortKey,cls)=>{
+    const open=r.side==='BUY'&&r.left>0,p=live(r.asset,r.ccy),v=open&&p!=null?r.left*p:null,d=v==null?null:v-r.costLeft;
+    return `<tr class="${cls}"><td data-s="${esc(sortKey)}">${dateHtml}</td><td>${logo(r.asset)}<b>${esc(r.asset)}</b></td><td>${r.side}</td><td>${fq(r.qty)}</td><td>${fp(r.price)}</td><td>${money(r.total,r.ccy)}</td><td>${r.side==='BUY'?fq(r.left):''}</td><td>${fp(p)}</td><td>${open?money(v,r.ccy):''}</td><td>${open?pl(d,r.ccy):''}</td><td>${open?pct(d,r.costLeft):''}</td><td>${r.realised==null?'':pl(r.realised,r.ccy)}</td></tr>`;
+  };
+  let merged=0;
+  const body=groups.map(g=>{
+    const rs=[...g.rows].sort((x,y)=>x.date.localeCompare(y.date)),n=rs.length;
+    if(n===1)return `<tbody class="grp">${rowHtml(rs[0],esc(rs[0].date)+'<div class="mut">'+esc(rs[0].src)+'</div>',rs[0].date,'')}</tbody>`;
+    merged+=n;
+    const qty=sum(rs,x=>x.qty),total=sum(rs,x=>x.total),srcs=[...new Set(rs.map(x=>x.src))];
+    const main={...rs[0],qty,total,price:total/qty,left:sum(rs,x=>x.left),costLeft:sum(rs,x=>x.costLeft),
+      realised:rs.some(x=>x.realised!=null)?sum(rs,x=>x.realised):null};
+    const open=openGroups.has(g.k);
+    const head=`<button class="tg" data-k="${esc(g.k)}" aria-expanded="${open}" aria-label="Show or hide the ${n} fills">${open?'▾':'▸'}</button>${esc(g.rows[0].date.slice(0,16))}<div class="mut">${n} fills · ${srcs.length>1?'several sources':esc(srcs[0])}</div>`;
+    return `<tbody class="grp${open?' open':''}">${rowHtml(main,head,rs[n-1].date,'main')}`+
+      rs.map(r=>rowHtml(r,esc(r.date),r.date,'child')).join('')+'</tbody>';
+  }).join('');
+  const parts=[];
+  if(hideOn&&nHidden)parts.push(`${nHidden} reward or tiny transaction${nHidden>1?'s':''} hidden from this list. They are still counted in "By coin".`);
+  if(merged)parts.push(`${merged} fills of the same coin in the same minute are grouped. Click the arrow to see them.`);
+  document.getElementById('hiddenNote').textContent=parts.join(' ');
+  document.getElementById('tx').innerHTML='<thead><tr><th>Date</th><th>Coin</th><th>Side</th><th>Quantity</th><th>Price paid / sold</th><th>Total</th><th>Still held</th><th>Live price</th><th>Value now</th><th>Unrealised P/L</th><th>%</th><th>Realised P/L</th></tr></thead>'+body;
   applySort('coins');applySort('tx');
 }
 
 /* ---------- sorting ---------- */
 const sortBy={};   /* table id -> {col, dir}; re-applied after every price refresh */
 function cellKey(td){
+  if(td.dataset.s!==undefined)return td.dataset.s;
   const s=(td.querySelector('b')||td).textContent.trim();
   if(s===''||s==='…')return null;
   const n=Number(s.replace(/[$€,%+]/g,''));
@@ -413,14 +441,19 @@ function applySort(id){
   if(!head)return;
   [...head.cells].forEach((th,i)=>{th.tabIndex=0;if(s&&s.col===i)th.setAttribute('aria-sort',s.dir>0?'ascending':'descending')});
   if(!s)return;
-  const rows=[...table.rows].slice(1);
+  const blocks=[...table.querySelectorAll('tbody.grp')],rows=blocks.length?blocks:[...table.rows].slice(1);
+  const lead=el=>el.tagName==='TBODY'?el.rows[0]:el;
   rows.sort((a,b)=>{
-    const x=cellKey(a.cells[s.col]),y=cellKey(b.cells[s.col]);
+    const x=cellKey(lead(a).cells[s.col]),y=cellKey(lead(b).cells[s.col]);
     if(x===null||y===null)return (x===null)-(y===null);          /* empty cells stay at the bottom */
     return s.dir*(typeof x==='number'&&typeof y==='number'?x-y:String(x).localeCompare(String(y)));
   });
   rows.forEach(r=>r.parentNode.appendChild(r));
 }
+document.getElementById('tx').addEventListener('click',e=>{
+  const b=e.target.closest('.tg');if(!b)return;
+  const k=b.dataset.k;openGroups.has(k)?openGroups.delete(k):openGroups.add(k);render();
+});
 for(const id of ['coins','tx']){
   const table=document.getElementById(id);
   const toggle=e=>{
