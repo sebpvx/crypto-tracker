@@ -203,7 +203,7 @@ function parseRows(rows){
       let total=Math.abs(num(r[c.total]));if(isNaN(total))total=qty*price;
       let sub=Math.abs(num(r[c.sub]));if(isNaN(sub))sub=qty*price;
       if(ccy!=='USD'&&ccy!=='EUR'){skip('unsupported currency '+ccy);continue}
-      const t={id:c.id>-1?r[c.id]:'',src:'Coinbase',date:dateStr(r[c.date]),asset,qty,price,ccy,fee:0,total};
+      const t={id:c.id>-1?r[c.id]:'',src:'Coinbase',type:String(r[c.type]).trim(),date:dateStr(r[c.date]),asset,qty,price,ccy,fee:0,total};
       const add=side=>{if(!STABLE.includes(asset)&&asset!=='EUR')push({...t,side});};
       if(type.endsWith('buy'))add('BUY');
       else if(type.endsWith('sell'))add('SELL');
@@ -222,7 +222,7 @@ function parseRows(rows){
     const orders=col('statut','status')>-1;
     if(orders){                                   /* Binance order history */
       const id=col('numerodecommande','numerodelacommande','orderno'),date=col('duree','date','dateutc','time','temps'),
-        avg=col('prixmoyen','averageprice'),tot=col('tradingtotal','trading','total');
+        ty=col('type'),avg=col('prixmoyen','averageprice'),tot=col('tradingtotal','trading','total');
       for(const r of data){
         const [asset,q]=split(r[pair]);
         const qty=amount(r[ex],asset);
@@ -232,7 +232,7 @@ function parseRows(rows){
         const price=num(r[avg]);
         let total=tot>-1?num(String(r[tot]).replace(/[A-Z]+$/,'')):NaN;
         if(!(Math.abs(total-qty*price)<=Math.max(0.05,qty*price*0.02)))total=qty*price;
-        push({id:id>-1?String(r[id]):'',src:'Binance orders',date:dateStr(r[date]),asset,side:/sell|vente|vendre/i.test(r[side])?'SELL':'BUY',
+        push({id:id>-1?String(r[id]):'',src:'Binance orders',type:ty>-1?String(r[ty]).trim():'',date:dateStr(r[date]),asset,side:/sell|vente|vendre/i.test(r[side])?'SELL':'BUY',
           qty,price,total,ccy:q==='EUR'?'EUR':'USD',fee:null});
       }
     } else {                                      /* Binance trade history */
@@ -266,6 +266,8 @@ async function importFile(f,target){
   } else rows=parseCSV(await f.text());
   const {tx,skipped}=parseRows(rows);
   const have=new Set(target.tx.map(t=>t.key));
+  const byKey=new Map(target.tx.map(t=>[t.key,t]));
+  for(const t of tx){const o=byKey.get(t.key);if(o&&!o.type&&t.type)o.type=t.type}
   const fresh=tx.filter(t=>!have.has(t.key));
   target.tx.push(...fresh);
   const sk=Object.entries(skipped).map(([k,v])=>v+' × '+k).join(', ');
@@ -413,7 +415,7 @@ function render(){
     }
     const rowHtml=(r,dateHtml,sortKey,cls)=>{
       const open=r.side==='BUY'&&r.left>0,p=live(r.asset,r.ccy),v=open&&p!=null?r.left*p:null,d=v==null?null:v-r.costLeft;
-      return `<tr class="${cls}"><td data-s="${esc(sortKey)}">${dateHtml}</td><td>${logo(r.asset)}<b>${esc(r.asset)}</b></td>${staking?'':`<td>${r.side}</td>`}<td>${fq(r.qty)}</td><td>${fp(r.price)}</td><td>${money(r.total,r.ccy)}</td><td>${r.side==='BUY'?fq(r.left):''}</td><td>${fp(p)}</td><td>${open?money(v,r.ccy):''}</td><td>${open?pl(d,r.ccy):''}</td><td>${open?pct(d,r.costLeft):''}</td><td>${r.realised==null?'':pl(r.realised,r.ccy)}</td></tr>`;
+      return `<tr class="${cls}"><td data-s="${esc(sortKey)}">${dateHtml}</td><td>${logo(r.asset)}<b>${esc(r.asset)}</b></td>${staking?'':`<td>${r.side}</td><td>${esc(r.type||'')}</td>`}<td>${fq(r.qty)}</td><td>${fp(r.price)}</td><td>${money(r.total,r.ccy)}</td><td>${r.side==='BUY'?fq(r.left):''}</td><td>${fp(p)}</td><td>${open?money(v,r.ccy):''}</td><td>${open?pl(d,r.ccy):''}</td><td>${open?pct(d,r.costLeft):''}</td><td>${r.realised==null?'':pl(r.realised,r.ccy)}</td></tr>`;
     };
     let merged=0;
     const body=groups.map(g=>{
@@ -421,7 +423,8 @@ function render(){
       if(n===1)return `<tbody class="grp">${rowHtml(rs[0],esc(rs[0].date)+'<div class="mut">'+esc(rs[0].src)+'</div>',rs[0].date,'')}</tbody>`;
       merged+=n;
       const qty=sum(rs,x=>x.qty),total=sum(rs,x=>x.total),srcs=[...new Set(rs.map(x=>x.src))];
-      const main={...rs[0],qty,total,price:total/qty,left:sum(rs,x=>x.left),costLeft:sum(rs,x=>x.costLeft),
+      const types=[...new Set(rs.map(x=>x.type||''))];
+      const main={...rs[0],type:types.length>1?'Mixed':types[0],qty,total,price:total/qty,left:sum(rs,x=>x.left),costLeft:sum(rs,x=>x.costLeft),
         realised:rs.some(x=>x.realised!=null)?sum(rs,x=>x.realised):null};
       const open=openGroups.has(g.k);
       const head=`<button class="tg" data-k="${esc(g.k)}" aria-expanded="${open}" aria-label="Show or hide the ${n} fills">${open?'▾':'▸'}</button>${esc(g.rows[0].date.slice(0,16))}<div class="mut">${n} ${staking?'payouts':'fills'} · ${srcs.length>1?'several sources':esc(srcs[0])}</div>`;
@@ -435,7 +438,7 @@ function render(){
   if(hideOn&&nHidden)parts.push(`${nHidden} tiny transaction${nHidden>1?'s':''} hidden from this list. They are still counted in "By coin".`);
   if(T.merged)parts.push(`${T.merged} fills of the same coin in the same minute are grouped. Click the arrow to see them.`);
   document.getElementById('hiddenNote').textContent=parts.join(' ');
-  document.getElementById('tx').innerHTML='<thead><tr><th>Date</th><th>Coin</th><th>Side</th><th>Quantity</th><th>Price paid / sold</th><th>Total</th><th>Still held</th><th>Live price</th><th>Value now</th><th>Unrealised P/L</th><th>%</th><th>Realised P/L</th></tr></thead>'+T.body;
+  document.getElementById('tx').innerHTML='<thead><tr><th>Date</th><th>Coin</th><th>Side</th><th>Type</th><th>Quantity</th><th>Price paid / sold</th><th>Total</th><th>Still held</th><th>Live price</th><th>Value now</th><th>Unrealised P/L</th><th>%</th><th>Realised P/L</th></tr></thead>'+T.body;
   document.getElementById('stkSec').hidden=!stakeAll.length;
   if(stakeAll.length){
     const rec=stakeAll.reduce((a,r)=>a+(toUsd(r.total,r.ccy)||0),0);
@@ -541,9 +544,9 @@ $('fee').value=state.fee||0;
 $('fee').oninput=e=>{state.fee=Math.max(0,num(e.target.value)||0);save();compute();render()};
 $('clear').onclick=()=>{if(!confirm('Remove all transactions from "'+current().name+'"? Your export files are not touched.'))return;state.tx=[];notes=[];prices={};save();compute();render();refresh()};
 $('export').onclick=()=>{
-  const out=[['Date','Source','Coin','Side','Quantity','Price','Total','Currency','Still held','Cost of held','Live price','Value now','Unrealised P/L','Realised P/L','Section']];
+  const out=[['Date','Source','Coin','Side','Quantity','Price','Total','Currency','Still held','Cost of held','Live price','Value now','Unrealised P/L','Realised P/L','Section','Type']];
   for(const r of computed.rows){const p=live(r.asset,r.ccy),v=r.left>0&&p!=null?r.left*p:'';
-    out.push([r.date,r.src,r.asset,r.side,r.qty,r.price,r.total,r.ccy,r.left,r.costLeft,p??'',v,v===''?'':v-r.costLeft,r.realised??'',r.reward?'Staking':'Transactions'])}
+    out.push([r.date,r.src,r.asset,r.side,r.qty,r.price,r.total,r.ccy,r.left,r.costLeft,p??'',v,v===''?'':v-r.costLeft,r.realised??'',r.reward?'Staking':'Transactions',r.type||''])}
   const wb=XLSX.utils.book_new();XLSX.utils.book_append_sheet(wb,XLSX.utils.aoa_to_sheet(out),'PL snapshot');
   XLSX.writeFile(wb,'crypto-pl-'+(current()?.name||'all').replace(/[^\p{L}\p{N}_-]+/gu,'-')+'-'+new Date().toISOString().slice(0,10)+'.xlsx');
 };
