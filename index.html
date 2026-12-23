@@ -436,6 +436,8 @@ function render(){
   const T=build(shownRows,false),S=build(stakeAll,true);
   const parts=[];
   if(hideOn&&nHidden)parts.push(`${nHidden} tiny transaction${nHidden>1?'s':''} hidden from this list. They are still counted in "By coin".`);
+  const noType=shownRows.filter(r=>!r.type).length;
+  if(noType)parts.push(`${noType} transaction${noType>1?'s have':' has'} no type yet. Import your original file again (nothing gets duplicated) to fill it in. Binance trade-history files have no type.`);
   if(T.merged)parts.push(`${T.merged} fills of the same coin in the same minute are grouped. Click the arrow to see them.`);
   document.getElementById('hiddenNote').textContent=parts.join(' ');
   document.getElementById('tx').innerHTML='<thead><tr><th>Date</th><th>Coin</th><th>Side</th><th>Type</th><th>Quantity</th><th>Price paid / sold</th><th>Total</th><th>Still held</th><th>Live price</th><th>Value now</th><th>Unrealised P/L</th><th>%</th><th>Realised P/L</th></tr></thead>'+T.body;
