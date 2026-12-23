@@ -2,6 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
+<meta name="robots" content="noindex, nofollow">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Crypto P/L Tracker</title>
 <style>
@@ -54,6 +55,7 @@ main{max-width:1280px}
 <nav class="tabs" id="tabs" aria-label="Portfolios"></nav>
 <div class="bar mut">
   <span>Drop a Binance or Coinbase export anywhere on this page.</span>
+  <label><input type="checkbox" id="hide" checked> Hide rewards and tiny transactions under $<input type="number" id="min" min="0" step="0.5" value="1"></label>
   <label>Fee % to add when the file has none <input type="number" id="fee" min="0" step="0.01" value="0"></label>
 </div>
 <div id="warn"></div>
@@ -61,6 +63,7 @@ main{max-width:1280px}
 <h2>By coin (open positions)</h2>
 <div class="wrap"><table id="coins"></table></div>
 <h2>By transaction</h2>
+<div class="mut" id="hiddenNote" style="margin:-4px 0 8px"></div>
 <div class="wrap"><table id="tx"></table></div>
 <p class="mut">All totals are in USD, with USDC and USDT treated as 1 USD. EUR trades are converted at the live EUR rate, so their totals ignore exchange-rate moves since purchase. Sales are matched first in, first out (FIFO). This is a monitoring tool, not a tax statement or financial advice.</p>
 </main>
@@ -200,7 +203,7 @@ function parseRows(rows){
         const got=m[2],gq=num(m[1]);
         if(!STABLE.includes(got))push({...t,asset:got,side:'BUY',qty:gq,price:sub/gq,total:sub});
       }
-      else if(/(staking|reward|earn|learn|inflation|interest)/.test(type)&&!/transfer|unstak/.test(type))add('BUY');
+      else if(/(staking|reward|earn|learn|inflation|interest)/.test(type)&&!/transfer|unstak/.test(type)){if(!STABLE.includes(asset)&&asset!=='EUR')push({...t,side:'BUY',reward:true})}
       else skip(String(r[c.type]));
     }
   } else if(col('cote','side')>-1&&col('execute','executed')>-1){
@@ -379,8 +382,17 @@ function render(){
   document.getElementById('coins').innerHTML='<tr><th>Coin</th><th>Source of price</th><th>Quantity</th><th>Avg cost</th><th>Live price</th><th>Cost</th><th>Value</th><th>P/L</th><th>P/L %</th><th>Weight</th></tr>'+
     list.map(c=>{const d=c.value==null?null:c.value-c.cost;return `<tr><td>${logo(c.asset)}<b>${esc(c.asset)}</b></td><td class="mut">${prices[c.asset]?.src??'…'}</td><td>${fq(c.qty)}</td><td>${fp(c.cost/c.qty)}</td><td>${fp(c.price)}</td><td>${money(c.cost,c.ccy)}</td><td>${money(c.value,c.ccy)}</td><td>${pl(d,c.ccy)}</td><td>${pct(d,c.cost)}</td><td>${c.value==null||!value?'…':(100*toUsd(c.value,c.ccy)/value).toFixed(1)+'%'}</td></tr>`}).join('');
 
+  const small=r=>{
+    if(r.side!=='BUY')return false;
+    if(r.reward)return true;
+    const u=toUsd(r.total,r.ccy);
+    return u!=null&&u<(state.minUsd??1);
+  };
+  const hideOn=state.hideSmall!==false;
+  const all=[...rows].reverse(),shownRows=hideOn?all.filter(r=>!small(r)):all,nHidden=all.length-shownRows.length;
+  document.getElementById('hiddenNote').textContent=hideOn&&nHidden?`${nHidden} reward or tiny transaction${nHidden>1?'s':''} hidden from this list. They are still counted in "By coin".`:'';
   document.getElementById('tx').innerHTML='<tr><th>Date</th><th>Coin</th><th>Side</th><th>Quantity</th><th>Price paid / sold</th><th>Total</th><th>Still held</th><th>Live price</th><th>Value now</th><th>Unrealised P/L</th><th>%</th><th>Realised P/L</th></tr>'+
-    [...rows].reverse().map(r=>{
+    shownRows.map(r=>{
       const open=r.side==='BUY'&&r.left>0,p=live(r.asset,r.ccy),v=open&&p!=null?r.left*p:null,d=v==null?null:v-r.costLeft;
       return `<tr><td>${esc(r.date)}<div class="mut">${esc(r.src)}</div></td><td>${logo(r.asset)}<b>${esc(r.asset)}</b></td><td>${r.side}</td><td>${fq(r.qty)}</td><td>${fp(r.price)}</td><td>${money(r.total,r.ccy)}</td><td>${r.side==='BUY'?fq(r.left):''}</td><td>${fp(p)}</td><td>${open?money(v,r.ccy):''}</td><td>${open?pl(d,r.ccy):''}</td><td>${open?pct(d,r.costLeft):''}</td><td>${r.realised==null?'':pl(r.realised,r.ccy)}</td></tr>`}).join('');
   applySort('coins');applySort('tx');
@@ -477,6 +489,9 @@ $('export').onclick=()=>{
   const wb=XLSX.utils.book_new();XLSX.utils.book_append_sheet(wb,XLSX.utils.aoa_to_sheet(out),'PL snapshot');
   XLSX.writeFile(wb,'crypto-pl-'+(current()?.name||'all').replace(/[^\p{L}\p{N}_-]+/gu,'-')+'-'+new Date().toISOString().slice(0,10)+'.xlsx');
 };
+$('hide').checked=state.hideSmall!==false;$('min').value=state.minUsd??1;$('min').disabled=!$('hide').checked;
+$('hide').onchange=e=>{state.hideSmall=e.target.checked;$('min').disabled=!e.target.checked;save();render()};
+$('min').oninput=e=>{state.minUsd=Math.max(0,num(e.target.value)||0);save();render()};
 drawTabs();compute();render();refresh();setInterval(refresh,5000);
 </script>
 </body>
